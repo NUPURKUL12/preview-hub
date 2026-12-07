@@ -32,3 +32,5 @@ use the editor.
 ## SentinelAI
 - Code scanning runs client-side via pattern rules in src/lib/scanner.ts; why: instant results with no backend needed.
 - App uses a dark-only theme defined in the :root tokens; why: security-console look.
+- The assistant chat streams plain text from src/routes/api/chat.ts via @lovable.dev/ai-gateway (default model); why: one streaming endpoint used only by the in-app chat.
+- Uploaded files are read in the browser: text files are pattern-scanned, images go to the assistant; why: no file storage needed.

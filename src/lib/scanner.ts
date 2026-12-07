@@ -7,6 +7,7 @@ export interface Finding {
   line: number;
   snippet: string;
   fix: string;
+  file?: string;
 }
 
 interface Rule {
@@ -32,15 +33,19 @@ const RULES: Rule[] = [
 
 export const SEVERITY_ORDER: Severity[] = ["critical", "high", "medium", "low"];
 
-export function scanCode(code: string): Finding[] {
+export function scanCode(code: string, file?: string): Finding[] {
   const findings: Finding[] = [];
   code.split("\n").forEach((text, i) => {
     for (const rule of RULES) {
       if (rule.pattern.test(text)) {
-        findings.push({ ruleId: rule.id, title: rule.title, severity: rule.severity, line: i + 1, snippet: text.trim().slice(0, 160), fix: rule.fix });
+        findings.push({ ruleId: rule.id, title: rule.title, severity: rule.severity, line: i + 1, snippet: text.trim().slice(0, 160), fix: rule.fix, ...(file ? { file } : {}) });
       }
     }
   });
+  return sortFindings(findings);
+}
+
+export function sortFindings(findings: Finding[]): Finding[] {
   return findings.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.line - b.line);
 }
 

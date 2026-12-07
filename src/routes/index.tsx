@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, FileSearch, KeyRound, ShieldAlert, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SentinelBrand } from "@/components/sentinel-brand";
+import { ChatAssistant } from "@/components/chat-assistant";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -58,6 +59,7 @@ function Index() {
         </section>
       </main>
       <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground">© SentinelAI</footer>
+      <ChatAssistant context="The user is on the home page and has not scanned anything yet." />
     </div>
   );
 }
