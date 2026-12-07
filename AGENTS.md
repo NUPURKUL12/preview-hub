@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## SentinelAI
+- Code scanning runs client-side via pattern rules in src/lib/scanner.ts; why: instant results with no backend needed.
+- App uses a dark-only theme defined in the :root tokens; why: security-console look.
