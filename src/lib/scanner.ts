@@ -55,3 +55,18 @@ const WEIGHTS: Record<Severity, number> = { critical: 40, high: 20, medium: 8, l
 export function riskScore(findings: Finding[]): number {
   return Math.max(0, 100 - findings.reduce((s, f) => s + WEIGHTS[f.severity], 0));
 }
+
+/** Pull readable text runs (4+ printable chars) out of a binary file so it can be pattern-scanned. */
+export function extractStrings(bytes: Uint8Array): string {
+  const lines: string[] = [];
+  let cur = "";
+  for (const b of bytes) {
+    if (b >= 32 && b < 127) cur += String.fromCharCode(b);
+    else {
+      if (cur.length >= 4) lines.push(cur);
+      cur = "";
+    }
+  }
+  if (cur.length >= 4) lines.push(cur);
+  return lines.join("\n");
+}

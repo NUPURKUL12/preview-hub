@@ -5,7 +5,9 @@ import { ChatAssistant } from "@/components/chat-assistant";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SentinelBrand } from "@/components/sentinel-brand";
-import { riskScore, scanCode, sortFindings, SEVERITY_ORDER, type Finding, type Severity } from "@/lib/scanner";
+import { scanImage } from "@/lib/image-scan.functions";
+import { useServerFn } from "@tanstack/react-start";
+import { extractStrings, riskScore, scanCode, sortFindings, SEVERITY_ORDER, type Finding, type Severity } from "@/lib/scanner";
 
 export const Route = createFileRoute("/console")({
   head: () => ({
@@ -57,13 +59,15 @@ function readFile(f: File): Promise<Uploaded> {
       r.readAsDataURL(f);
       return;
     }
-    if (f.size > MAX_TEXT) return resolve({ name: f.name, kind: "other" });
+    if (f.size > MAX_TEXT * 5) return resolve({ name: f.name, kind: "other" });
     r.onload = () => {
-      const text = String(r.result);
-      // Binary files (zip, pdf, exe…) contain NUL bytes; they can't be pattern-scanned.
-      resolve(text.includes("\u0000") ? { name: f.name, kind: "other" } : { name: f.name, kind: "code", text });
+      const bytes = new Uint8Array(r.result as ArrayBuffer);
+      const isBinary = bytes.slice(0, 8000).includes(0);
+      // Binary files (pdf, exe, docx…): scan the readable text runs inside them.
+      const text = isBinary ? extractStrings(bytes) : new TextDecoder().decode(bytes);
+      resolve({ name: f.name, kind: isBinary ? "other" : "code", text });
     };
-    r.readAsText(f);
+    r.readAsArrayBuffer(f);
   });
 }
 
@@ -81,13 +85,31 @@ function Console() {
     setFiles((prev) => [...prev, ...read]);
   };
 
-  const runScan = () => {
+  const scanImageFn = useServerFn(scanImage);
+  const [scanning, setScanning] = useState(false);
+  const [imageNote, setImageNote] = useState("");
+
+  const runScan = async () => {
     const all = [...(code.trim() ? scanCode(code, "Pasted code") : [])];
-    for (const f of files) if (f.kind === "code" && f.text) all.push(...scanCode(f.text, f.name));
+    for (const f of files) if (f.text) all.push(...scanCode(f.text, f.name));
+    const images = files.filter((f) => f.kind === "image" && f.url);
+    setFindings(sortFindings([...all]));
+    setImageNote("");
+    if (images.length === 0) return;
+    setScanning(true);
+    const results = await Promise.all(
+      images.map((f) => scanImageFn({ data: { image: f.url ?? "", name: f.name } }).catch(() => ({ findings: [], error: "failed" }))),
+    );
+    results.forEach((r, i) => {
+      const name = images[i]?.name ?? "image";
+      for (const x of r.findings) all.push({ ruleId: "image-ai", title: x.title, severity: x.severity, line: 0, snippet: x.snippet, fix: x.fix, file: name });
+    });
+    if (results.some((r) => "error" in r && r.error)) setImageNote("Some images couldn't be scanned. Please try again.");
     setFindings(sortFindings(all));
+    setScanning(false);
   };
 
-  const canScan = code.trim() !== "" || files.some((f) => f.kind === "code");
+  const canScan = (code.trim() !== "" || files.length > 0) && !scanning;
   const context = findings
     ? `Score ${score}/100. Findings:\n${findings.slice(0, 30).map((f) => `- [${f.severity}] ${f.title} (${f.file ?? ""} line ${f.line}): ${f.snippet}`).join("\n")}`
     : "No scan run yet.";
@@ -121,7 +143,7 @@ function Console() {
           >
             <Upload className="size-5 text-primary" />
             <span className="font-medium">Upload files or images</span>
-            <span className="text-xs text-muted-foreground">Drop any files here or click to choose. Code and text files get scanned; images can be explained by the assistant.</span>
+            <span className="text-xs text-muted-foreground">Drop any files here or click to choose. Every file gets scanned: code and documents for risky patterns, images by AI.</span>
             <input type="file" multiple hidden aria-label="Upload files" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           </label>
           {files.length > 0 && (
@@ -138,7 +160,7 @@ function Console() {
                   <div className="min-w-0">
                     <div className="truncate font-medium">{f.name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {f.kind === "code" ? "Will be scanned" : f.kind === "image" ? "Image" : "Contents can't be scanned"}
+                      {f.kind === "code" ? "Will be scanned" : f.kind === "image" ? "Image · scanned by AI" : f.text ? "Readable text inside will be scanned" : "Too large to scan"}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -155,8 +177,8 @@ function Console() {
               ))}
             </ul>
           )}
-          <Button onClick={runScan} disabled={!canScan}>
-            <ScanSearch /> Scan code
+          <Button onClick={() => void runScan()} disabled={!canScan}>
+            <ScanSearch /> {scanning ? "Scanning images…" : "Scan code"}
           </Button>
         </section>
         <section className="flex flex-col gap-3">
@@ -179,7 +201,8 @@ function Console() {
                   </div>
                 ))}
               </div>
-              {findings.length === 0 ? (
+              {imageNote && <p className="text-sm text-warning">{imageNote}</p>}
+              {findings.length === 0 && !scanning ? (
                 <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-6 text-success">
                   <CheckCircle2 /> No issues found.
                 </div>
@@ -190,7 +213,7 @@ function Console() {
                       <div className="flex items-center gap-2">
                         <span className={`rounded px-2 py-0.5 text-xs font-semibold uppercase ${SEV_STYLE[f.severity]}`}>{f.severity}</span>
                         <span className="min-w-0 truncate font-medium">{f.title}</span>
-                        <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{f.file ? `${f.file} · ` : ""}line {f.line}</span>
+                        <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{f.file ?? ""}{f.line > 0 ? `${f.file ? " · " : ""}line ${f.line}` : ""}</span>
                       </div>
                       <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-xs">{f.snippet}</pre>
                       <p className="mt-2 text-sm text-muted-foreground">{f.fix}</p>
